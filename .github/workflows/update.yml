@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  pages: write
 
 concurrency:
   group: update-prices
@@ -24,7 +25,9 @@ jobs:
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
         run: node src/collect.mjs
-      - name: Commit
+      - name: Commit and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git add -A -- docs data
           if git diff --cached --quiet; then
@@ -35,3 +38,5 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m 'chore: 조사 가격 갱신'
           git push
+          # GITHUB_TOKEN 커밋은 Pages 게시를 건너뛸 수 있어 직접 요청합니다.
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
