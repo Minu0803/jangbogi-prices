@@ -5,7 +5,7 @@ jobs:
   check:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - name: Check Korean product queries and image availability
         env:
@@ -23,7 +23,7 @@ jobs:
                   || !['https:', 'http:'].includes(url.protocol) || url.port || url.username || url.password)
                 return 'skip';
               url.protocol = 'https:';
-              const r = await fetch(url, {redirect:'error', signal:AbortSignal.timeout(8000)});
+              const r = await fetch(url, {redirect:'error', signal:AbortSignal.timeout(20000)});
               const bytes = new Uint8Array(await r.arrayBuffer());
               const magic = Buffer.from(bytes.subarray(0,12)).toString('hex');
               return r.ok && bytes.length > 100 && /^(ffd8ff|89504e470d0a1a0a|47494638|52494646........57454250)/.test(magic)
@@ -38,6 +38,7 @@ jobs:
             const error = ['SERVICE_KEY_IS_NOT_REGISTERED','SERVICE_ACCESS_DENIED','SERVICE_KEY_IS_NULL',
               'LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR','INVALID_REQUEST_PARAMETER_ERROR']
               .find(code => raw.includes(code));
+            if (!error && r.status >= 500) throw new Error();
             if (error || !r.ok) {
               console.log(term, error || 'HTTP', r.status);
               return false;
@@ -58,19 +59,34 @@ jobs:
             const rows = [items].flat().map(x => x?.item ?? x).filter(x => typeof x?.prdlstNm === 'string');
             const matches = rows.filter(x => x.prdlstNm.replace(/\s/g,'').includes(term));
             const pictures = matches.filter(x => x.imgurl1);
-            const status = pictures.length ? await photo(pictures[0].imgurl1) : 'none';
+            let status = pictures.length ? await photo(pictures[0].imgurl1) : 'none';
+            if (status === 'unavailable') status = await photo(pictures[0].imgurl1);
             const count = Number(body.totalCount);
             console.log(term, 'total', Number.isSafeInteger(count) ? count : '-', 'sample', rows.length,
               'matches', matches.length, 'photos', pictures.length, 'first', status);
             return rows.length > 0 || count === 0;
           }
-          for (const term of ['신라면','새우깡','서울우유','햇반','초코파이','코카콜라','두부','배추김치']) {
-            try {
-              if (!await check(term)) process.exit(1);
-            } catch {
-              console.log(term, 'network or format error');
-              process.exit(1);
+          const queue = ['초코파이','코카콜라','두부','배추김치','서울우유','햇반','신라면','새우깡'];
+          const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+          let stop = false;
+          async function worker() {
+            while (queue.length && !stop) {
+              const term = queue.shift();
+              for (let attempt = 1; attempt <= 2; attempt++) {
+                try {
+                  if (!await check(term)) {
+                    stop = true;
+                    process.exitCode = 1;
+                  }
+                  break;
+                } catch {
+                  console.log(term, 'network or format error', attempt);
+                  if (attempt === 2) process.exitCode = 1;
+                  else await pause(3000);
+                }
+              }
+              await pause(1100);
             }
-            await new Promise(resolve => setTimeout(resolve, 1100));
           }
+          await Promise.all([worker(), pause(1500).then(worker)]);
           JS
