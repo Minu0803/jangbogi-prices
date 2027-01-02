@@ -22,6 +22,8 @@ jobs:
       - name: Test
         run: npm test
       - name: Collect
+        id: collect
+        continue-on-error: true # 실패 전에 받은 조사일은 게시하고 마지막 단계에서 실패로 알립니다
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
         run: node src/collect.mjs
@@ -40,3 +42,5 @@ jobs:
           git push
           # GITHUB_TOKEN 커밋은 Pages 게시를 건너뛸 수 있어 직접 요청합니다.
           gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
+      - name: Check collection
+        run: test "${{ steps.collect.outcome }}" = success

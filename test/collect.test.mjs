@@ -177,8 +177,108 @@ test('API 가 전부 실패해도 이전 파일을 남기고, 처음이면 실�
   assert.equal((await s.run(down())).exitCode, 1);
   await s.run(fakeApi());
   const bytes = await s.raw();
-  assert.equal((await s.run(down())).exitCode, 0);
+  const files = await s.stored();
+  assert.equal((await s.run(down())).exitCode, 1);
   assert.equal(await s.raw(), bytes);
+  assert.deepEqual(await s.stored(), files);
+});
+
+const offline = () => {
+  throw new TypeError('fetch failed', { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } });
+};
+
+test('연결 실패가 세 번 이어지면 바로 멈추고 실패로 알립니다', async (t) => {
+  const s = await setup(t);
+  await s.run(fakeApi());
+  const bytes = await s.raw();
+  const files = await s.stored();
+  const api = fakeApi({ hook: offline });
+  assert.equal((await s.run(api)).exitCode, 1);
+  assert.equal(api.calls.length, 15); // 기준정보 1건 + 확인 2건, 각 5회
+  assert.equal(await s.raw(), bytes);
+  assert.deepEqual(await s.stored(), files);
+  assert.match(s.logs.join('\n'), /연결할 수 없어 수집을 멈춥니다/);
+});
+
+test('수집 중에 연결이 끊기면 남은 작업도 곧 끝내고 받은 조사일은 남깁니다', async (t) => {
+  const s = await setup(t);
+  const api = fakeApi({ hook: (c) => c.day === '2026-12-04' && Number(c.goodId) > 10 && offline() });
+  assert.equal((await s.run(api)).exitCode, 1);
+  const lost = api.calls.filter((c) => c.day === '2026-12-04' && Number(c.goodId) > 10);
+  assert.ok(lost.length <= 15, String(lost.length));
+  assert.equal(api.calls.filter((c) => c.day === '2026-11-20').length, 0);
+  assert.deepEqual(await s.stored(), ['2026-12-18.json']);
+  assert.equal((await s.prices()).chains[0].day, '2026-12-18');
+});
+
+test('HTTP 응답을 받으면 연결 실패 횟수를 처음부터 셉니다', async (t) => {
+  const s = await setup(t);
+  const api = fakeApi({
+    hook: (c) => {
+      if (c.day !== '2026-12-18') return null;
+      if (c.goodId === '11') return { status: 404 };
+      return ['10', '12', '13'].includes(c.goodId) && offline();
+    },
+  });
+  assert.equal((await s.run(api, { limits: { concurrency: 1 } })).exitCode, 1);
+  assert.doesNotMatch(s.logs.join('\n'), /연결할 수 없어/);
+  assert.match(s.logs.join('\n'), /2026-12-18: 실패가 많아/);
+});
+
+test('기준정보에서 연결 중단이 나면 저장해 둔 것으로 넘어가지 않고 멈춥니다', async (t) => {
+  const s = await setup(t);
+  await s.run(fakeApi());
+  const bytes = await s.raw();
+  const api = fakeApi({ hook: offline });
+  assert.equal((await s.run(api, { limits: { networkFailures: 1 } })).exitCode, 1);
+  assert.equal(api.calls.length, 5);
+  assert.equal(await s.raw(), bytes);
+});
+
+test('기준정보 연결 실패 한 번은 저장해 둔 것을 쓰고 성공합니다', async (t) => {
+  const s = await setup(t);
+  await s.run(fakeApi());
+  const api = fakeApi({ hook: (c) => c.op === 'getProductInfoSvc.do' && offline() });
+  assert.equal((await s.run(api)).exitCode, 0);
+  assert.match(s.logs.join('\n'), /저장해 둔 기준정보를 씁니다/);
+});
+
+test('확인에 실패한 날은 자료 없음으로 적지 않고 다음 날을 받은 뒤 실패로 알립니다', async (t) => {
+  const s = await setup(t);
+  const api = fakeApi({ hook: (c) => c.day === '2026-12-25' && { status: 404 } });
+  assert.equal((await s.run(api)).exitCode, 1);
+  const out = s.logs.join('\n');
+  assert.match(out, /2026-12-25: 조사 자료를 확인하지 못했습니다/);
+  assert.doesNotMatch(out, /2026-12-25: 조사 자료 없음/);
+  assert.deepEqual(await s.stored(), ['2026-12-04.json', '2026-12-18.json']);
+  assert.equal((await s.prices()).goods.length, GOODS);
+});
+
+test('모든 확인 응답이 비어 있으면 자료 없음으로 적고 성공합니다', async (t) => {
+  const s = await setup(t);
+  assert.equal((await s.run(fakeApi())).exitCode, 0);
+  assert.match(s.logs.join('\n'), /2026-12-25: 조사 자료 없음/);
+});
+
+test('확인에 실패한 뒤 하루 한도로 멈춰도 실패로 알립니다', async (t) => {
+  const s = await setup(t);
+  const api = fakeApi({
+    hook: (c) => {
+      if (c.day === '2026-12-25') return { status: 404 };
+      return c.day === '2026-12-18' && { status: 429, body: errorXml(22) };
+    },
+  });
+  await mkdir(join(s.root, 'docs'), { recursive: true });
+  await writeFile(join(s.root, 'docs', 'prices.json'), JSON.stringify({ v: 1, goods: [] }));
+  assert.equal((await s.run(api)).exitCode, 1);
+});
+
+test('실패가 많은 날 앞에서 받은 조사일은 저장하고 실패로 알립니다', async (t) => {
+  const s = await setup(t);
+  const api = fakeApi({ hook: (c) => c.day === '2026-12-04' && Number(c.goodId) > 1 && Number(c.goodId) <= 5 && { status: 404 } });
+  assert.equal((await s.run(api)).exitCode, 1);
+  assert.deepEqual(await s.stored(), ['2026-12-18.json']);
+  assert.equal((await s.prices()).goods.length, GOODS);
 });
 
 test('상품 수가 60% 밑으로 줄면 쓰지 않고 실패합니다', async (t) => {

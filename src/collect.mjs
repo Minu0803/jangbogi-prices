@@ -12,6 +12,7 @@ export const LIMITS = {
   concurrency: 3,
   timeoutMs: 20_000,
   attempts: 5,
+  networkFailures: 3, // 연결 실패로 끝난 요청이 이만큼 이어지면 실행을 멈춤
 };
 const PROBE_WEEKS = 6;
 const PROBE_GOODS = 3;
@@ -21,7 +22,7 @@ const MAX_FAIL_RATE = 0.02;
 const MIN_KEEP_RATIO = 0.6;
 const DAY_MS = 86_400_000;
 
-/** 실행 전체를 멈춰야 하는 오류: quota(하루 한도), budget(요청·시간 상한), auth(인증키) */
+/** 실행 전체를 멈춰야 하는 오류: quota(하루 한도), budget(요청·시간 상한), auth(인증키), network(연결 불가) */
 class StopError extends Error {
   constructor(kind, message) {
     super(message);
@@ -58,28 +59,40 @@ function createClient({ key, fetch, sleep, now, limits }) {
   const started = now();
   let next = started;
   const client = { used: 0, left: () => limits.requests - client.used };
+  let unreachable = 0; // 연결 실패로 끝난 요청이 이어진 횟수
+  let down = null; // 연결 중단 뒤에는 새 요청과 재시도를 받지 않습니다
 
   async function once(url) {
+    if (down) throw down;
     if (client.used >= limits.requests) throw new StopError('budget', '요청 상한에 도달했습니다');
     if (now() - started >= limits.runMs) throw new StopError('budget', '실행 시간 상한에 도달했습니다');
     client.used++;
     const at = Math.max(next, now());
     next = at + limits.gapMs;
     if (at > now()) await sleep(at - now());
+    if (down) throw down;
     const res = await fetch(url, { signal: AbortSignal.timeout(limits.timeoutMs) });
-    return { status: res.status, body: await res.text() };
+    const body = await res.text();
+    unreachable = 0;
+    return { status: res.status, body };
   }
 
   client.get = async (op, params = {}) => {
     const url = `${BASE}/${op}?${new URLSearchParams({ serviceKey: key, ...params })}`;
     let last;
+    let disconnected = false; // 마지막 시도가 연결 단계에서 실패했는지
     for (let attempt = 0; attempt < limits.attempts; attempt++) {
-      if (attempt) await sleep(1000 * 2 ** (attempt - 1));
+      if (attempt) {
+        if (down) throw down;
+        await sleep(1000 * 2 ** (attempt - 1));
+      }
       let status, body;
       try {
         ({ status, body } = await once(url));
+        disconnected = false;
       } catch (error) {
         if (error instanceof StopError) throw error;
+        disconnected = true;
         last = new Error(`${op}: 연결 실패 (${error.cause?.code ?? error.message})`);
         continue;
       }
@@ -101,6 +114,10 @@ function createClient({ key, fetch, sleep, now, limits }) {
         throw new Error(`${op}: 결과 코드 ${code}`);
       }
       return rows;
+    }
+    if (disconnected && ++unreachable >= limits.networkFailures) {
+      down = new StopError('network', `API 서버에 연결할 수 없어 수집을 멈춥니다 (${last.message})`);
+      throw down;
     }
     throw last;
   };
@@ -178,7 +195,7 @@ export function recentFridays(nowMs, count = PROBE_WEEKS) {
   return Array.from({ length: count }, (_, i) => new Date(friday - i * 7 * DAY_MS).toISOString().slice(0, 10));
 }
 
-async function updateSurveys({ client, ref, surveys, save, now, limits, log, warn }) {
+async function updateSurveys({ client, ref, surveys, save, fail, now, limits, log, warn }) {
   const goodIds = Object.keys(ref.goods);
   const sample = Array.from({ length: PROBE_GOODS }, (_, i) => goodIds[Math.floor((i * goodIds.length) / PROBE_GOODS)]);
   const today = Date.parse(recentFridays(now(), 1)[0]);
@@ -193,6 +210,7 @@ async function updateSurveys({ client, ref, surveys, save, now, limits, log, war
 
     const known = new Map();
     if (!old) {
+      let errored = false;
       for (const goodId of new Set(sample)) {
         try {
           const rows = await client.get('getProductPriceInfoSvc', { goodInspectDay: day.replaceAll('-', ''), goodId });
@@ -200,11 +218,15 @@ async function updateSurveys({ client, ref, surveys, save, now, limits, log, war
           if (rows.length) break;
         } catch (error) {
           if (error instanceof StopError) throw error;
+          errored = true;
           warn(`${day}: ${error.message}`);
         }
       }
       if (![...known.values()].some((rows) => rows.length)) {
-        log(`${day}: 조사 자료 없음`);
+        if (errored) {
+          fail();
+          warn(`${day}: 조사 자료를 확인하지 못했습니다`);
+        } else log(`${day}: 조사 자료 없음`);
         continue;
       }
     }
@@ -215,6 +237,7 @@ async function updateSurveys({ client, ref, surveys, save, now, limits, log, war
     }
     const rows = await fetchDay(client, day, goodIds, known, limits, warn);
     if (!rows) {
+      fail();
       warn(`${day}: 실패가 많아 저장하지 않고 수집을 멈춥니다`);
       break;
     }
@@ -257,6 +280,7 @@ export async function collect({
     }
     let ref = await readJson(refPath);
     let stop = null;
+    let incomplete = false; // 확인하거나 받지 못한 조사일이 있으면 실패로 끝냅니다
     try {
       try {
         ref = await fetchRef(client, ref);
@@ -266,7 +290,10 @@ export async function collect({
         warn(`저장해 둔 기준정보를 씁니다: ${error.message}`);
       }
       const save = (survey) => writeFile(join(surveyDir, `${survey.day}.json`), JSON.stringify(survey));
-      await updateSurveys({ client, ref, surveys, save, now, limits, log, warn });
+      const fail = () => {
+        incomplete = true;
+      };
+      await updateSurveys({ client, ref, surveys, save, fail, now, limits, log, warn });
     } catch (error) {
       if (!(error instanceof StopError)) throw error;
       stop = error;
@@ -290,8 +317,9 @@ export async function collect({
       log(`prices.json: 상품 ${table.goods.length}개`);
     }
     log(`요청 ${client.used}회`);
-    // 인증키 오류는 조용히 지나가면 가격표가 계속 낡으므로 실패로 알립니다.
-    return { exitCode: stop?.kind === 'auth' ? 1 : 0, requests: client.used };
+    // 인증키 오류나 연결 불가는 조용히 지나가면 가격표가 계속 낡으므로 실패로 알립니다.
+    const failed = incomplete || stop?.kind === 'auth' || stop?.kind === 'network';
+    return { exitCode: failed ? 1 : 0, requests: client.used };
   } catch (error) {
     log(`[실패] ${error.message}`);
     return { exitCode: 1, requests: client?.used ?? 0 };
