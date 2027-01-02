@@ -31,9 +31,9 @@ jobs:
             } catch { return 'unavailable'; }
           }
           async function check(term) {
-            const params = new URLSearchParams({ServiceKey:decodeURIComponent(key), returnType:'json',
+            const params = new URLSearchParams({serviceKey:decodeURIComponent(key), returnType:'json',
               pageNo:'1', numOfRows:'10', prdlstNm:term});
-            const r = await fetch(endpoint + '?' + params, {redirect:'error', signal:AbortSignal.timeout(18000)});
+            const r = await fetch(endpoint + '?' + params, {redirect:'error', signal:AbortSignal.timeout(45000)});
             const raw = await r.text();
             const error = ['SERVICE_KEY_IS_NOT_REGISTERED','SERVICE_ACCESS_DENIED','SERVICE_KEY_IS_NULL',
               'LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR','INVALID_REQUEST_PARAMETER_ERROR']
@@ -42,6 +42,7 @@ jobs:
               console.log(term, error || 'HTTP', r.status);
               return false;
             }
+            if (!raw.trim().startsWith("{")) { console.log(term, "non JSON", r.status); return false; }
             const data = JSON.parse(raw);
             const {header,body} = data.response ?? data;
             const gateway = data.OpenAPI_ServiceResponse?.cmmMsgHeader;
