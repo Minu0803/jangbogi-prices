@@ -57,3 +57,20 @@ class IndexTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 generate(target, "2027-01-06")
             self.assertEqual([e["id"] for e in json.loads(target.read_bytes())["editions"]], ["d"])
+
+    def test_single_chain_keeps_the_other_until_it_expires(self):
+        def edition(key):
+            return dict(id=key, pages=4, start="2027-01-01", end="2027-01-05", offers=[{}])
+        with TemporaryDirectory() as root, patch("index_flyers.gs_edition") as gs, patch("index_flyers.lotte_edition") as lotte:
+            target = Path(root) / "flyers.json"
+            gs.return_value = edition("a")
+            lotte.return_value = edition("b")
+            generate(target, "2027-01-01")
+            lotte.reset_mock()
+            gs.return_value = edition("c")
+            generate(target, "2027-01-02", ("gsfresh",))
+            self.assertEqual([e["id"] for e in json.loads(target.read_bytes())["editions"]], ["c", "b"])
+            gs.return_value = dict(edition("d"), start="2027-01-06", end="2027-01-10")
+            generate(target, "2027-01-06", ("gsfresh",))
+            self.assertEqual([e["id"] for e in json.loads(target.read_bytes())["editions"]], ["d"])
+            lotte.assert_not_called()

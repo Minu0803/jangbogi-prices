@@ -62,7 +62,7 @@ def lotte_edition(today):
     if not 1 <= len(urls) <= 64 or len(urls) != len(data["descriptions"]):
         raise ValueError("Missing Lotte pages")
     folder = OUT / hashlib.sha256(json.dumps(urls).encode()).hexdigest()
-    folder.mkdir(exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
     images = []
     for url in urls:
         if not re.fullmatch(r"https://lottemartgo-prod-bucket\.s3\.ap-northeast-2\.amazonaws\.com/leaflet/[a-zA-Z0-9_-]+\.jpg", url):
@@ -86,10 +86,14 @@ def lotte_edition(today):
                 offers=list(positions(data, pages, today)))
 
 
-def generate(target, today):
+def generate(target, today, chains=("gsfresh", "lottesuper")):
     previous = json.loads(target.read_bytes())["editions"] if target.exists() else []
     editions, errors = [], []
     for chain, collect in (("gsfresh", gs_edition), ("lottesuper", lotte_edition)):
+        if chain not in chains:
+            # Collected elsewhere. Keep its published edition until it expires.
+            editions.extend(e for e in previous if e["chain"] == chain and e["start"] <= today <= e["end"])
+            continue
         try:
             edition = collect(today)
             start, end = edition["start"], edition["end"]
@@ -113,4 +117,8 @@ def generate(target, today):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("output", type=Path, nargs="?", default=OUT / "flyers.json")
-    generate(parser.parse_args().output, datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat())
+    parser.add_argument("--chain", action="append", choices=("gsfresh", "lottesuper"),
+                        help="collect only this chain and keep the other's active edition")
+    args = parser.parse_args()
+    generate(args.output, datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat(),
+             args.chain or ("gsfresh", "lottesuper"))

@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   update:
-    runs-on: macos-15
+    runs-on: macos-26 # Vision on macos-15 misreads the GS issue date
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -24,7 +24,7 @@ jobs:
       - name: Read official flyers
         id: collect
         continue-on-error: true
-        run: python3 tools/flyers/index_flyers.py docs/flyers.json
+        run: python3 tools/flyers/index_flyers.py docs/flyers.json --chain gsfresh # Lotte rejects GitHub runners (403)
       - name: Publish only the compact index
         env:
           GH_TOKEN: ${{ github.token }}
