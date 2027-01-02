@@ -1,0 +1,71 @@
+name: HACCP product check
+on: workflow_dispatch
+permissions: {}
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check Korean product queries and image availability
+        env:
+          PORTAL_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          const key = process.env.PORTAL_KEY?.trim();
+          delete process.env.PORTAL_KEY;
+          if (!key) process.exit(1);
+          const endpoint = 'https://apis.data.go.kr/B553748/CertImgListServiceV3/getCertImgListServiceV3';
+          async function photo(value) {
+            try {
+              const url = new URL(value);
+              if (!['www.haccp.or.kr', 'api.haccp.or.kr', 'haccp.or.kr'].includes(url.hostname)
+                  || !['https:', 'http:'].includes(url.protocol) || url.port || url.username || url.password)
+                return 'skip';
+              url.protocol = 'https:';
+              const r = await fetch(url, {redirect:'error', signal:AbortSignal.timeout(8000)});
+              const bytes = new Uint8Array(await r.arrayBuffer());
+              const magic = Buffer.from(bytes.subarray(0,12)).toString('hex');
+              return r.ok && bytes.length > 100 && /^(ffd8ff|89504e470d0a1a0a|47494638|52494646........57454250)/.test(magic)
+                ? 'verified' : 'invalid';
+            } catch { return 'unavailable'; }
+          }
+          async function check(term) {
+            const params = new URLSearchParams({serviceKey:decodeURIComponent(key), returnType:'json',
+              pageNo:'1', numOfRows:'10', prdlstNm:term});
+            const r = await fetch(endpoint + '?' + params, {redirect:'error', signal:AbortSignal.timeout(18000)});
+            const raw = await r.text();
+            const error = ['SERVICE_KEY_IS_NOT_REGISTERED','SERVICE_ACCESS_DENIED','SERVICE_KEY_IS_NULL',
+              'LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR','INVALID_REQUEST_PARAMETER_ERROR']
+              .find(code => raw.includes(code));
+            if (error || !r.ok) {
+              console.log(term, error || 'HTTP', r.status);
+              return false;
+            }
+            const data = JSON.parse(raw);
+            const {header,body} = data.response ?? data;
+            if (!body || !['00','0000','0','200'].includes(String(header?.resultCode))) {
+              const code = String(header?.resultCode);
+              console.log(term, 'response error', /^\d{1,4}$/.test(code) ? code : 'unknown');
+              return false;
+            }
+            const items = body.items?.item ?? body.items ?? body.item;
+            const rows = [items].flat().map(x => x?.item ?? x).filter(x => typeof x?.prdlstNm === 'string');
+            const matches = rows.filter(x => x.prdlstNm.replace(/\s/g,'').includes(term));
+            const pictures = matches.filter(x => x.imgurl1);
+            const status = pictures.length ? await photo(pictures[0].imgurl1) : 'none';
+            const count = Number(body.totalCount);
+            console.log(term, 'total', Number.isSafeInteger(count) ? count : '-', 'sample', rows.length,
+              'matches', matches.length, 'photos', pictures.length, 'first', status);
+            return rows.length > 0 || count === 0;
+          }
+          for (const term of ['신라면','새우깡','서울우유','햇반','초코파이','코카콜라','두부','배추김치']) {
+            try {
+              if (!await check(term)) process.exit(1);
+            } catch {
+              console.log(term, 'network or format error');
+              process.exit(1);
+            }
+            await new Promise(resolve => setTimeout(resolve, 1100));
+          }
+          JS
