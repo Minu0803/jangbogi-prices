@@ -40,3 +40,9 @@ class GSReads(unittest.TestCase):
                          [("무(개)", 1480), ("배추(봉)", 2480)])
         self.assertFalse(list(gs_rows([([], tiles[1:], numbers)])))
         self.assertFalse(list(gs_rows([([], tiles, [box("21,480/2,480")])])))
+
+    def test_origin_badge_is_not_a_product_name(self):
+        tiles = [box("대표산지", x=.19, y=.27), box("거창", x=.192, y=.279),
+                 box("9,940원"), box("농가돕기 큰사과(7개)", y=.34)]
+        row, = gs_rows([([], tiles, [box("9,940")])])
+        self.assertEqual(row["name"], "농가돕기 큰사과(7개)")

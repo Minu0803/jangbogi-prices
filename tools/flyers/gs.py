@@ -20,7 +20,10 @@ def label(lines, box):
         return abs(i["x"]-box["x"]) + abs(i["y"]-box["y"])
 
     nearby = sorted((i for i in lines if distance(i) < .105), key=distance)
+    # Origin badges ("대표산지" above a place name) sit beside the price but never name it.
+    badges = [i for i in nearby if "대표산지" in i["text"]]
     labels = [i for i in nearby if abs(i["x"]-box["x"]) < .043
+              and not any(abs(i["x"]-b["x"]) < .02 and abs(i["y"]-b["y"]) < .015 for b in badges)
               and re.search("[가-힣]{2}", i["text"])
               and not re.search(r"할인|회원|카드|특가|증정|멤버십|[0-9],[0-9]|\+1|기간|행사|구매", i["text"])]
     if not labels:
