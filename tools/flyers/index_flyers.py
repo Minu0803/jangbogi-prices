@@ -55,7 +55,9 @@ def gs_edition(today):
 
 def lotte_edition(today):
     from lotte_positions import positions
+    print("Requesting Lotte Super metadata", flush=True)
     data = lotte.collect()
+    print("Reading Lotte Super pages", flush=True)
     urls = data["images"]
     if not 1 <= len(urls) <= 64 or len(urls) != len(data["descriptions"]):
         raise ValueError("Missing Lotte pages")

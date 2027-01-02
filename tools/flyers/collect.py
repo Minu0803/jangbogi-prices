@@ -36,7 +36,7 @@ def gs_data():
     if len(pdf) > 30_000_000 or not pdf.startswith(b"%PDF"):
         raise ValueError("Unexpected GS document")
     folder = OUT / hashlib.sha256(pdf).hexdigest()
-    folder.mkdir(exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
     source = folder / "gs.pdf"
     source.write_bytes(pdf)
     cache = folder / "readings-v2.json"

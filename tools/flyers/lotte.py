@@ -39,6 +39,7 @@ def collect():
         API_URL,
         data=json.dumps({"str_cd": "", "rst1": "SUPER", "is_group": "0"}).encode("utf-8"),
         headers={
+            "User-Agent": "Jangbogi",
             "Content-Type": "application/json; charset=utf-8",
             "Origin": "https://www.mlotte.net",
             "Referer": "https://www.mlotte.net/",
