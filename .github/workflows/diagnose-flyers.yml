@@ -1,0 +1,35 @@
+name: diagnose flyers
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Diagnose
+        run: |
+          sw_vers
+          cat > /tmp/diag.py <<'P'
+          import sys, json, re
+          from pathlib import Path
+          from urllib.error import HTTPError
+          sys.path.insert(0, "tools/flyers")
+          import lotte, collect, index_flyers
+          try:
+              print("LOTTE pages", len(lotte.collect()["images"]))
+          except HTTPError as e:
+              print("LOTTE", e.code, {k: v for k, v in e.headers.items() if k.lower() in ("server", "via", "x-cache", "content-type")}, e.read(500))
+          period, rows, source = collect.gs_data()
+          pages = json.loads(Path(source).with_name("readings-v2.json").read_bytes())
+          print("GS", Path(source).parent.name[:12], period, "rows", len(rows), "positions", len(list(index_flyers.gs_positions(rows, pages, *period))))
+          print("lines", [[len(x) for x in p] for p in pages])
+          for l in pages[0][0]:
+              if re.search(r"발행|~|20\d\d", l["text"]): print("PERIOD", l["text"])
+          P
+          python3 /tmp/diag.py
