@@ -4,3 +4,6 @@
 secrets/
 node_modules/
 raw/
+
+.superpowers/
+__pycache__/

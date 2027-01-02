@@ -1,0 +1,43 @@
+name: update flyer positions
+
+on:
+  schedule:
+    - cron: '43 21,3 * * *' # 06:43 and 12:43 KST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: update-flyers
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Test coordinate conversion and product matching
+        run: python3 -m unittest discover -s tools/flyers
+      - name: Read official flyers
+        id: collect
+        continue-on-error: true
+        run: python3 tools/flyers/index_flyers.py docs/flyers.json
+      - name: Publish only the compact index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if test -f docs/flyers.json; then
+            git add -- docs/flyers.json
+            if ! git diff --cached --quiet; then
+              git config user.name 'github-actions[bot]'
+              git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+              git commit -m 'chore: 마트 전단 상품 위치 갱신'
+              git pull --rebase origin main
+              git push origin HEAD:main
+              gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
+            fi
+          fi
+          test "${{ steps.collect.outcome }}" = success
