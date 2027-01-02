@@ -8,7 +8,9 @@ from urllib.request import Request, urlopen
 
 API_URL = "https://www.lottemartgo.com/apis/fo/product/leaflet/plate/select"
 MONEY = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{3,6})"
-PAIR = re.compile(rf"({MONEY})원\s*(→|할인 전 가격)\s*({MONEY})원")
+PAIR = re.compile(rf"(?<![\d,/~])({MONEY})원?\s*(→|할인 전 가격)\s*({MONEY})원")
+# Badges and accepted cards printed before a name belong to the terms.
+LABELS = re.compile(r"^(?:신상품NEW\s+)?(?:(?:[가-힣A-Z]+카드/)+[가-힣A-Z]+카드\s+)?")
 PERIOD = re.compile(
     r"(?:[※▶]\s*)?(?:기간\s*:\s*)?"
     r"(\d{4}/\d{1,2}/\d{1,2})(?:\(.\))?\s*~\s*"
@@ -33,11 +35,11 @@ PER_ITEM = re.compile(
 )
 
 
-def collect():
-    """Return the flyer image URLs and posting dates from Lotte's public API."""
+def collect(store="SUPER"):
+    """Return a flyer from Lotte's public API: SUPER, HYPER (Lotte Mart) or MAXX."""
     request = Request(
         API_URL,
-        data=json.dumps({"str_cd": "", "rst1": "SUPER", "is_group": "0"}).encode("utf-8"),
+        data=json.dumps({"str_cd": "", "rst1": store, "is_group": "0"}).encode("utf-8"),
         headers={
             "User-Agent": "Jangbogi",
             "Content-Type": "application/json; charset=utf-8",
@@ -53,7 +55,7 @@ def collect():
         raise RuntimeError(f"Lotte leaflet API returned {payload['code']}")
 
     flyers = payload["data"].get("plate_leaflet_list") or []
-    # The official page opens the first result for rst1=SUPER.
+    # The official page opens the first result for each rst1.
     flyer = flyers[0] if flyers else {}
     pages = flyer.get("leaflet_img_list") or []
     start = flyer.get("post_start_dt")
@@ -82,7 +84,8 @@ def _paired_price(line, pairs):
 
     prefix = line[:pair.start()].strip().removesuffix("비회원가").strip()
     name = re.split(r"제외\s+|할인\s+", prefix)[-1].strip()
-    if not re.search("[가-힣]", name):
+    name = name[LABELS.match(name).end():]
+    if not re.search("[가-힣]", name.split("(", 1)[0]) or re.search(r"[0-9]원|→", name):
         return None
     return dict(kind="price", name=name, price=after, regular=before,
                 percent=round(100 * (before - after) / before, 1),
@@ -130,7 +133,11 @@ def _product_offer(text):
 
     if match["price"] and re.search(r"\)\s*각\s*$", product[:match.start("price")]):
         condition = " ".join(filter(None, (condition, "각")))
-    return dict(kind=kind, name=match["name"].strip(), price=price, percent=percent,
+    name = match["name"].strip()
+    if label := name[:LABELS.match(name).end()].strip():
+        name = name[len(label):].strip()
+        condition = " ".join(filter(None, (condition, label)))
+    return dict(kind=kind, name=name, price=price, percent=percent,
                 condition=" ".join(filter(None, (condition, (marker + notes).strip()))))
 
 

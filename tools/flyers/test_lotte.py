@@ -48,6 +48,20 @@ class LotteRowsTest(unittest.TestCase):
         self.assertEqual((quantity['kind'], quantity['price'], quantity['percent']), ('percent', 15450, 50))
         self.assertIn('2개 이상 구매시 1개당', quantity['condition'])
 
+    def test_cards_and_badges_belong_to_terms(self):
+        lines = ['행사카드 40% 할인 롯데카드/NH농협카드/우리카드 뚱띠 방어회(250g) 43,300원 → 25,980원',
+                 '신상품NEW 울샴푸 오리지널(3L+3L) 16,980원',
+                 'L.POINT 50% 할인 통큰 딸기(500g/팩/국산) 비회원가15,980 → 7,990원 ※1인 2팩 한정']
+        rows = list(lotte_rows({'descriptions': lines}))
+        self.assertEqual([(r['name'], r['price']) for r in rows],
+                         [('뚱띠 방어회(250g)', 25980), ('울샴푸 오리지널(3L+3L)', 16980),
+                          ('통큰 딸기(500g/팩/국산)', 7990)])
+        self.assertEqual(rows[0]['condition'], '행사카드 40% 할인 롯데카드/NH농협카드/우리카드')
+        self.assertEqual(rows[1]['condition'], '신상품NEW')
+        lines = ['(대란/30입/국산) 비회원가 7,990원 → L.POINT 회원가 5,990원 → 4,990원',
+                 '한라봉/레드향(각 1.5kg) 비회원가 16,990/19,990원 → 13,990/16,990원']
+        self.assertEqual(list(lotte_rows({'descriptions': lines})), [])
+
     def test_skips_ambiguous_prices_and_banner_text(self):
         lines = ['호빵(상품별 규격 상이) 5,190~9,490원',
                  '큰초밥/큰치킨(각 1팩) 11,990/9,990원',
