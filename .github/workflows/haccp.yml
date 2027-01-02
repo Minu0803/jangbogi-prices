@@ -31,7 +31,7 @@ jobs:
             } catch { return 'unavailable'; }
           }
           async function check(term) {
-            const params = new URLSearchParams({serviceKey:decodeURIComponent(key), returnType:'json',
+            const params = new URLSearchParams({ServiceKey:decodeURIComponent(key), returnType:'json',
               pageNo:'1', numOfRows:'10', prdlstNm:term});
             const r = await fetch(endpoint + '?' + params, {redirect:'error', signal:AbortSignal.timeout(18000)});
             const raw = await r.text();
@@ -44,8 +44,12 @@ jobs:
             }
             const data = JSON.parse(raw);
             const {header,body} = data.response ?? data;
-            if (!body || !['00','0000','0','200'].includes(String(header?.resultCode))) {
-              const code = String(header?.resultCode);
+            const gateway = data.OpenAPI_ServiceResponse?.cmmMsgHeader;
+            if (!body || (body.items == null && body.totalCount == null && !body.item)) {
+              const fields = ['header','body','items','resultCode','resultMessage','totalCount','result','response','OpenAPI_ServiceResponse','cmmMsgHeader','error','message','list'];
+              console.log('structure', fields.filter(f => raw.includes('"'+f+'"')).join(','));
+              console.log('gateway', ['SERVICE_ACCESS_DENIED','SERVICE_KEY_IS_NOT_REGISTERED_ERROR','SERVICE_KEY_IS_NOT_REGISTERED','SERVICE_KEY_IS_NULL','NO_MANDATORY_REQUEST_PARAMETERS_ERROR','UNREGISTERED_IP_ERROR','LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR'].find(x => gateway?.errMsg === x) ?? '-');
+              const code = String(gateway?.returnReasonCode ?? header?.resultCode ?? data.resultCode);
               console.log(term, 'response error', /^\d{1,4}$/.test(code) ? code : 'unknown');
               return false;
             }
